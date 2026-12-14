@@ -1,20 +1,49 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Elite Player
 
-# Run and deploy your AI Studio app
+A universal, browser-based video player with a cinematic glass UI. Paste any stream link and play it
+with adaptive quality, audio-track switching, subtitles, resume-watching and keyboard shortcuts.
 
-This contains everything you need to run your app locally.
+**Live:** https://elitemanish.github.io/Elite-Player/ · https://elite-player.pages.dev
 
-View your app in AI Studio: https://ai.studio/apps/6dd12046-ffd2-4200-ae3b-afd11fb64f5e
+## Formats
 
-## Run Locally
+| Format | Extension / scheme |
+| --- | --- |
+| HLS | `.m3u8` (HLS.js, with level + audio + subtitle tracks) |
+| DASH | `.mpd` (dash.js) |
+| Progressive | `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm` |
+| MPEG-TS / FLV | `.ts`, `.flv` (mpegts.js) |
+| IPTV | `.m3u` playlists |
+| P2P | `.torrent`, `magnet:` links (WebTorrent) |
 
-**Prerequisites:**  Node.js
+## Features
 
+- **Resume watching** — progress is saved per stream in `localStorage`, with a "start over" prompt.
+- **Subtitles** — embedded HLS caption tracks, plus external `.vtt` / `.srt` URLs (SRT is converted in-browser).
+- **Audio tracks** — multi-language HLS audio switching.
+- **Keyboard shortcuts** — Space/K, J/L, arrows, M, F, C, P, 0–9.
+- **Picture-in-Picture**, fullscreen with landscape lock, playback speed, resize modes.
+- **Deep links** — `?url=…&title=…` opens the player directly, and the Share button copies that link.
+- **Browser SDK** — `dist/sdk/elite-player.min.js` (UMD + ES builds).
+- **Optional proxy** — `GET /api/proxy?url=…` when running the Express server.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Develop
+
+```bash
+npm install
+npm run dev        # Express + Vite middleware on http://localhost:3000
+npm run lint       # TypeScript check
+npm run build      # app + SDK + server bundle into dist/
+npx vite preview   # preview the production build
+```
+
+The Node server also serves the built app in production: `NODE_ENV=production npm start`.
+
+## Deploy
+
+`main` auto-deploys to GitHub Pages through `.github/workflows/deploy-pages.yml`
+(`npm ci` → `npm run build` → publish `dist`). Vite uses a relative `base`, so the same artifact
+works at a domain root and under `/Elite-Player/`. Any static host (Cloudflare Pages, Netlify,
+Vercel) works with build command `npm run build` and output directory `dist`.
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) and the in-app Docs for integration details.

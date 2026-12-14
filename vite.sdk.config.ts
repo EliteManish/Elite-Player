@@ -25,7 +25,7 @@ export default defineConfig({
       output: {
         inlineDynamicImports: true,
         assetFileNames: (assetInfo) => {
-          if (assetInfo.name === 'style.css') return 'sdk/elite-player.min.css';
+          if (assetInfo.name?.endsWith('.css')) return 'sdk/elite-player.min.css';
           return 'sdk/[name].[ext]';
         }
       }

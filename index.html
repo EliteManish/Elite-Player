@@ -1,13 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Elite TV</title>
+    <meta name="theme-color" content="#050505" />
+    <meta
+      name="description"
+      content="Elite Player — a fast, universal web video player for HLS, DASH, MP4, MKV, MPEG-TS, FLV, IPTV playlists and WebTorrent streams."
+    />
+    <meta property="og:title" content="Elite Player" />
+    <meta property="og:description" content="Play any stream in your browser: HLS, DASH, MP4, IPTV and torrents." />
+    <meta property="og:type" content="website" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23050505'/%3E%3Cpath d='M18 20h28a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4z' stroke='%233b82f6' stroke-width='4' fill='none'/%3E%3Cpath d='M28 27l10 5-10 5z' fill='%233b82f6'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+    <title>Elite Player — Universal Video Stream Player</title>
     <style>
       html, body {
           touch-action: manipulation;
           overscroll-behavior: none;
+          background: #050505;
       }
     </style>
     <script>
@@ -21,4 +40,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

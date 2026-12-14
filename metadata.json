@@ -1,6 +1,6 @@
 {
-  "name": "Remix: Remix: AndroidStream Web",
-  "description": "A modern, high-performance streaming app for HLS/M3U8 content with favorites, search, and picture-in-picture support.",
+  "name": "Elite Player",
+  "description": "A fast, universal web video player for HLS, DASH, MP4, MKV, MPEG-TS, FLV, IPTV playlists and WebTorrent streams, with resume-watching, subtitles and a browser SDK.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

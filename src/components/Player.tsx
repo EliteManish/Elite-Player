@@ -5,10 +5,12 @@ import mpegts from 'mpegts.js';
 import { 
   Maximize, Minimize, Pause, Play, Volume2, VolumeX, Settings, 
   PictureInPicture, RotateCcw, RotateCw, Lock, Unlock, Download, 
-  ChevronRight, Monitor, Languages, FastForward, Flag, Check, Tv
+  ChevronRight, Monitor, Languages, FastForward, Flag, Check, Tv,
+  Subtitles, Volume1, X, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
+import { clearResume, formatTime, getResume, saveResume } from '../lib/media';
 
 export interface PlayerAPI {
   play: () => Promise<void> | void;
@@ -64,8 +66,11 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
   }, [title]);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(() => {
+    const stored = Number(localStorage.getItem('elite_player_volume'));
+    return Number.isFinite(stored) && stored >= 0 && stored <= 1 ? stored : 1;
+  });
+  const [isMuted, setIsMuted] = useState(() => localStorage.getItem('elite_player_muted') === '1');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
@@ -83,6 +88,22 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isBrilliantMode, setIsBrilliantMode] = useState(false);
   const [resizeMode, setResizeMode] = useState<'contain' | 'cover' | 'fill'>('contain');
+
+  // Subtitles
+  const [subtitleTracks, setSubtitleTracks] = useState<{ label: string; lang?: string; index: number }[]>([]);
+  const [currentSubtitleIndex, setCurrentSubtitleIndex] = useState(-1); // -1 off, -2 external track
+  const [externalSubtitle, setExternalSubtitle] = useState<{ label: string; url: string } | null>(null);
+  const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
+  const [subtitleError, setSubtitleError] = useState<string | null>(null);
+  const [isLoadingSubtitle, setIsLoadingSubtitle] = useState(false);
+  const externalTrackRef = useRef<HTMLTrackElement | null>(null);
+  const externalBlobRef = useRef<string | null>(null);
+
+  // Playback extras
+  const [buffered, setBuffered] = useState(0);
+  const [resumeNotice, setResumeNotice] = useState<number | null>(null);
+  const lastResumeSave = useRef(0);
+  const resumeNoticeTimer = useRef<number | null>(null);
   
   const controlsTimeout = useRef<number | null>(null);
 
@@ -90,12 +111,14 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
     if (videoRef.current) {
       videoRef.current.muted = isMuted;
     }
+    localStorage.setItem('elite_player_muted', isMuted ? '1' : '0');
   }, [isMuted]);
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.volume = volume;
     }
+    localStorage.setItem('elite_player_volume', String(volume));
   }, [volume]);
 
   useImperativeHandle(ref, () => ({
@@ -186,7 +209,31 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
     setIsLoading(true);
     setQualities([]);
     setAudioTracks([]);
+    setSubtitleTracks([]);
     setCurrentQualityIndex(-1);
+    setCurrentSubtitleIndex(-1);
+    setResumeNotice(null);
+    setBuffered(0);
+
+    const resumeEntry = getResume(currentUrl);
+
+    const saveProgress = () => {
+      if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      saveResume(currentUrl, video.currentTime, video.duration);
+      lastResumeSave.current = Date.now();
+    };
+
+    // Offer to continue where the viewer left off (VOD only).
+    const applyResume = () => {
+      if (!resumeEntry || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      if (resumeEntry.time > 8 && resumeEntry.time < video.duration - 10) {
+        video.currentTime = resumeEntry.time;
+        setResumeNotice(resumeEntry.time);
+        if (resumeNoticeTimer.current) clearTimeout(resumeNoticeTimer.current);
+        resumeNoticeTimer.current = window.setTimeout(() => setResumeNotice(null), 8000);
+      }
+    };
+    video.addEventListener('loadedmetadata', applyResume, { once: true });
 
     const playVideo = async () => {
       if (!video) return;
@@ -340,6 +387,10 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
           
           const mappedTracks = hls!.audioTracks.map((t, i) => ({ name: t.name, index: i }));
           setAudioTracks(mappedTracks);
+
+          const mappedSubtitles = (hls!.subtitleTracks || [])
+            .map((t, i) => ({ label: t.name || t.lang || `Subtitle ${i + 1}`, lang: t.lang, index: i }));
+          setSubtitleTracks(mappedSubtitles);
           
           playVideo();
         });
@@ -388,27 +439,45 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
     const timeUpdate = () => {
       setCurrentTime(video.currentTime);
       onTimeUpdate?.(video.currentTime);
+      if (Date.now() - lastResumeSave.current > 5000) {
+        saveProgress();
+      }
     };
     const durationChange = () => setDuration(video.duration);
+    const progressState = () => {
+      if (!video.buffered.length || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      let end = 0;
+      for (let i = 0; i < video.buffered.length; i += 1) {
+        if (video.buffered.start(i) <= video.currentTime + 1) {
+          end = video.buffered.end(i);
+        }
+      }
+      setBuffered(Math.min(100, (end / video.duration) * 100));
+    };
     const playState = () => {
       setIsPlaying(true);
       onPlay?.();
     };
     const pauseState = () => {
       setIsPlaying(false);
+      // Persist when the viewer pauses (or the tab is backgrounded).
+      saveProgress();
       onPause?.();
     };
     const endedState = () => {
+      clearResume(currentUrl);
       onEnded?.();
     };
 
     video.addEventListener('timeupdate', timeUpdate);
     video.addEventListener('durationchange', durationChange);
+    video.addEventListener('progress', progressState);
     video.addEventListener('play', playState);
     video.addEventListener('pause', pauseState);
     video.addEventListener('ended', endedState);
 
     return () => {
+      saveProgress();
       if (hls) hls.destroy();
       hlsRef.current = null;
       if (dashRef.current) {
@@ -425,8 +494,10 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
         torrentClientRef.current.destroy();
         torrentClientRef.current = null;
       }
+      video.removeEventListener('loadedmetadata', applyResume);
       video.removeEventListener('timeupdate', timeUpdate);
       video.removeEventListener('durationchange', durationChange);
+      video.removeEventListener('progress', progressState);
       video.removeEventListener('play', playState);
       video.removeEventListener('pause', pauseState);
       video.removeEventListener('ended', endedState);
@@ -473,21 +544,121 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
     }
   };
 
+  const applySubtitle = (index: number) => {
+    const activeHls = hlsRef.current;
+    if (activeHls) {
+      if (index >= 0) {
+        activeHls.subtitleTrack = index;
+        activeHls.subtitleDisplay = true;
+      } else {
+        activeHls.subtitleDisplay = false;
+      }
+    }
+    const video = videoRef.current;
+    if (video) {
+      for (let i = 0; i < video.textTracks.length; i += 1) {
+        const track = video.textTracks[i] as TextTrack & { __eliteExternal?: boolean };
+        track.mode = index === -2 && track.__eliteExternal ? 'showing' : 'disabled';
+      }
+    }
+    setCurrentSubtitleIndex(index);
+  };
+
+  const addExternalSubtitle = async () => {
+    const target = subtitleUrlInput.trim();
+    if (!target) return;
+    setIsLoadingSubtitle(true);
+    setSubtitleError(null);
+    try {
+      const response = await fetch(target, { mode: 'cors' });
+      if (!response.ok) throw new Error(`Subtitle request failed (${response.status})`);
+      const raw = await response.text();
+      const vtt = /^\s*WEBVTT/.test(raw) ? raw : srtToVtt(raw);
+      const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+
+      if (externalTrackRef.current) {
+        externalTrackRef.current.remove();
+        externalTrackRef.current = null;
+      }
+      if (externalBlobRef.current) URL.revokeObjectURL(externalBlobRef.current);
+
+      const video = videoRef.current;
+      if (!video) throw new Error('Player not ready');
+
+      const element = document.createElement('track');
+      element.kind = 'subtitles';
+      element.label = target.split('/').pop()?.split('?')[0] || 'External subtitle';
+      element.srclang = 'und';
+      element.src = blobUrl;
+      video.appendChild(element);
+      (element.track as TextTrack & { __eliteExternal?: boolean }).__eliteExternal = true;
+      element.track.mode = 'showing';
+
+      externalTrackRef.current = element;
+      externalBlobRef.current = blobUrl;
+      setExternalSubtitle({ label: element.label, url: target });
+      setCurrentSubtitleIndex(-2);
+      setSubtitleUrlInput('');
+    } catch (err: any) {
+      console.error('External subtitle failed:', err);
+      setSubtitleError('Could not load that subtitle file. CORS or the file format blocked it.');
+    } finally {
+      setIsLoadingSubtitle(false);
+    }
+  };
+
+  const removeExternalSubtitle = () => {
+    if (externalTrackRef.current) {
+      externalTrackRef.current.remove();
+      externalTrackRef.current = null;
+    }
+    if (externalBlobRef.current) {
+      URL.revokeObjectURL(externalBlobRef.current);
+      externalBlobRef.current = null;
+    }
+    setExternalSubtitle(null);
+    if (currentSubtitleIndex === -2) applySubtitle(-1);
+  };
+
+  const toggleSubtitles = () => {
+    if (!externalSubtitle && subtitleTracks.length === 0) {
+      setShowSettings(true);
+      setSettingsView('audio');
+      return;
+    }
+    const next = currentSubtitleIndex === -1
+      ? (subtitleTracks[0]?.index ?? (externalSubtitle ? -2 : -1))
+      : -1;
+    applySubtitle(next);
+  };
+
+  const togglePiP = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (document.pictureInPictureEnabled) {
+        await video.requestPictureInPicture();
+      }
+    } catch (err) {
+      console.warn('Picture-in-Picture failed', err);
+    }
+  };
+
+  const restartFromBeginning = () => {
+    if (videoRef.current) videoRef.current.currentTime = 0;
+    clearResume(currentUrl);
+    setResumeNotice(null);
+    if (resumeNoticeTimer.current) clearTimeout(resumeNoticeTimer.current);
+  };
+
+
   const handleSpeedChange = (speed: number) => {
     if (videoRef.current) {
       videoRef.current.playbackRate = speed;
       setPlaybackSpeed(speed);
     }
-  };
-
-  const formatTime = (time: number) => {
-    if (isNaN(time)) return "0:00";
-    const h = Math.floor(time / 3600);
-    const m = Math.floor((time % 3600) / 60);
-    const s = Math.floor(time % 60);
-    return h > 0 
-      ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-      : `${m}:${s.toString().padStart(2, '0')}`;
   };
 
   const togglePlay = async () => {
@@ -560,6 +731,68 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
       videoRef.current.currentTime += amount;
     }
   };
+
+  // Keyboard shortcuts (desktop): space/k, j/l, arrows, m, f, p, c, 0-9
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const video = videoRef.current;
+      if (!video) return;
+
+      const key = event.key.toLowerCase();
+      const handled = () => event.preventDefault();
+
+      if (key === ' ' || key === 'k') {
+        handled();
+        togglePlay();
+      } else if (key === 'arrowleft') {
+        handled();
+        seek(event.shiftKey ? -30 : -10);
+      } else if (key === 'arrowright') {
+        handled();
+        seek(event.shiftKey ? 30 : 10);
+      } else if (key === 'j') {
+        handled();
+        seek(-10);
+      } else if (key === 'l') {
+        handled();
+        seek(10);
+      } else if (key === 'arrowup' || key === 'arrowdown') {
+        handled();
+        const delta = key === 'arrowup' ? 0.1 : -0.1;
+        setVolume((prev) => {
+          const next = Math.max(0, Math.min(1, prev + delta));
+          if (next > 0) setIsMuted(false);
+          return next;
+        });
+      } else if (key === 'm') {
+        handled();
+        setIsMuted((prev) => !prev);
+      } else if (key === 'f') {
+        handled();
+        toggleFullscreen();
+      } else if (key === 'p') {
+        handled();
+        togglePiP();
+      } else if (key === 'c') {
+        handled();
+        toggleSubtitles();
+      } else if (key === 'home') {
+        handled();
+        video.currentTime = 0;
+      } else if (key === 'end') {
+        handled();
+        video.currentTime = Math.max(0, video.duration - 1);
+      } else if (/^[0-9]$/.test(key)) {
+        handled();
+        video.currentTime = (Number(key) / 10) * (video.duration || 0);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPlaying, isLocked, subtitleTracks, externalSubtitle, currentSubtitleIndex]);
 
   const handleProgressBarInteraction = (e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -664,6 +897,32 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
         )}
       </AnimatePresence>
 
+      {/* Resume notice */}
+      <AnimatePresence>
+        {resumeNotice !== null && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="absolute bottom-24 left-4 right-4 md:left-6 md:right-auto z-[70]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 bg-black/70 backdrop-blur-xl border border-white/10 rounded-2xl px-4 py-3 shadow-2xl">
+              <RotateCcw size={18} className="text-blue-400 shrink-0" />
+              <p className="text-xs md:text-sm text-white/70">
+                Resumed from <span className="font-bold text-white">{formatTime(resumeNotice)}</span>
+              </p>
+              <button
+                onClick={restartFromBeginning}
+                className="ml-auto md:ml-2 text-[10px] font-black uppercase tracking-widest text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              >
+                Start over
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm z-50">
           <motion.div
@@ -752,6 +1011,10 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
                 onTouchEnd={onDragEnd}
               >
                 <div className="absolute inset-0 bg-white/10 rounded-full" />
+                <div
+                  className="absolute top-0 left-0 h-full bg-white/25 rounded-full transition-[width] duration-300"
+                  style={{ width: `${buffered}%` }}
+                />
                 <motion.div 
                    className="absolute top-0 left-0 h-full bg-blue-500 rounded-full shadow-[0_0_15px_rgba(59,130,246,0.5)] flex items-center justify-end"
                    style={{ width: duration ? `${(currentTime / duration) * 100}%` : '100%' }}
@@ -772,12 +1035,29 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
 
                   {!isLocked && (
                     <>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setIsMuted(!isMuted); }}
-                        className="text-white hover:text-blue-400 transition-colors"
-                      >
-                        {isMuted ? <VolumeX size={26} /> : <Volume2 size={26} />}
-                      </button>
+                      <div className="flex items-center gap-2 md:gap-3 group/volume">
+                        <button 
+                          onClick={(e) => { e.stopPropagation(); setIsMuted(!isMuted); }}
+                          className="text-white hover:text-blue-400 transition-colors"
+                          title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+                        >
+                          {isMuted || volume === 0 ? <VolumeX size={26} /> : volume < 0.5 ? <Volume1 size={26} /> : <Volume2 size={26} />}
+                        </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={isMuted ? 0 : Math.round(volume * 100)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const next = Number(e.target.value) / 100;
+                            setVolume(next);
+                            setIsMuted(next === 0);
+                          }}
+                          aria-label="Volume"
+                          className="hidden md:block w-20 h-1 accent-blue-500 cursor-pointer opacity-60 group-hover/volume:opacity-100 transition-opacity"
+                        />
+                      </div>
                       <div className="text-white text-sm md:text-lg font-medium tabular-nums drop-shadow-md">
                         {formatTime(currentTime)} <span className="text-white/30 px-1">/</span> {formatTime(duration)}
                       </div>
@@ -787,6 +1067,24 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
 
                 {!isLocked && (
                   <div className="flex items-center gap-3 md:gap-7">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); toggleSubtitles(); }}
+                      className={cn(
+                        "transition-colors",
+                        currentSubtitleIndex !== -1 ? "text-blue-400" : "text-white hover:text-blue-400",
+                        subtitleTracks.length === 0 && !externalSubtitle && "opacity-40"
+                      )}
+                      title="Subtitles (C)"
+                    >
+                      <Subtitles size={26} />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); togglePiP(); }}
+                      className="text-white hover:text-blue-400 transition-colors hidden sm:block"
+                      title="Picture in picture (P)"
+                    >
+                      <PictureInPicture size={26} />
+                    </button>
                     <button 
                       onClick={(e) => {
                         e.stopPropagation();
@@ -861,7 +1159,23 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
                     value={playbackSpeed === 1 ? 'Normal' : `${playbackSpeed}x`} 
                     onClick={() => setSettingsView('speed')}
                   />
+                  <SettingItem
+                    icon={<Languages size={18} />}
+                    label="Audio & subtitles"
+                    value={
+                      currentSubtitleIndex === -2
+                        ? (externalSubtitle?.label || 'External')
+                        : currentSubtitleIndex >= 0
+                          ? (subtitleTracks.find((t) => t.index === currentSubtitleIndex)?.label || 'On')
+                          : 'Off'
+                    }
+                    onClick={() => setSettingsView('audio')}
+                  />
                 </div>
+
+                <p className="mt-6 text-[10px] leading-relaxed text-white/30 uppercase tracking-widest">
+                  Space play · ←/→ seek · F fullscreen · C captions
+                </p>
               </>
             )}
 
@@ -953,7 +1267,7 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
                   </button>
                   <h3 className="text-white text-lg font-bold">Audio & Subtitles</h3>
                 </div>
-                <div className="space-y-4">
+                <div className="space-y-5 max-h-[60vh] overflow-y-auto pr-1 custom-scrollbar">
                    <div>
                      <p className="text-[10px] font-bold text-white/30 uppercase tracking-widest mb-2 px-3">Audio Tracks</p>
                      <div className="space-y-1">
@@ -973,7 +1287,62 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
                    </div>
                    <div>
                      <p className="text-[10px] font-bold text-white/30 uppercase tracking-widest mb-2 px-3">Subtitles</p>
-                     <SubSettingItem label="Off" active={true} onClick={() => setSettingsView('main')} />
+                     <div className="space-y-1">
+                       <SubSettingItem
+                         label="Off"
+                         active={currentSubtitleIndex === -1}
+                         onClick={() => { applySubtitle(-1); setSettingsView('main'); }}
+                       />
+                       {subtitleTracks.map((track) => (
+                         <SubSettingItem
+                           key={`hls-sub-${track.index}`}
+                           label={`${track.label}${track.lang ? ` (${track.lang.toUpperCase()})` : ''}`}
+                           active={currentSubtitleIndex === track.index}
+                           onClick={() => { applySubtitle(track.index); setSettingsView('main'); }}
+                         />
+                       ))}
+                       {externalSubtitle && (
+                         <SubSettingItem
+                           label={`${externalSubtitle.label} (external)`}
+                           active={currentSubtitleIndex === -2}
+                           onClick={() => { applySubtitle(-2); setSettingsView('main'); }}
+                         />
+                       )}
+                       {subtitleTracks.length === 0 && !externalSubtitle && (
+                         <p className="px-3 py-2 text-[11px] text-white/30">
+                           No subtitle tracks in this stream. Load a .vtt or .srt file below.
+                         </p>
+                       )}
+                     </div>
+
+                     <div className="mt-3 px-1 space-y-2">
+                       <div className="flex items-center gap-2">
+                         <input
+                           type="text"
+                           value={subtitleUrlInput}
+                           onChange={(e) => setSubtitleUrlInput(e.target.value)}
+                           onKeyDown={(e) => { if (e.key === 'Enter') addExternalSubtitle(); }}
+                           placeholder="Subtitle URL (.vtt / .srt)"
+                           className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/25 outline-none focus:border-blue-500/60"
+                         />
+                         <button
+                           onClick={addExternalSubtitle}
+                           disabled={!subtitleUrlInput.trim() || isLoadingSubtitle}
+                           className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-white/5 disabled:text-white/30 text-xs font-bold transition-colors"
+                         >
+                           {isLoadingSubtitle ? <Loader2 size={14} className="animate-spin" /> : 'Add'}
+                         </button>
+                       </div>
+                       {subtitleError && <p className="text-[10px] text-red-400 leading-snug">{subtitleError}</p>}
+                       {externalSubtitle && (
+                         <button
+                           onClick={removeExternalSubtitle}
+                           className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-white/30 hover:text-red-400 transition-colors"
+                         >
+                           <X size={12} /> Remove external subtitle
+                         </button>
+                       )}
+                     </div>
                    </div>
                 </div>
               </>
@@ -985,6 +1354,15 @@ export const Player = forwardRef<PlayerAPI, PlayerProps>(({
     </div>
   );
 });
+
+function srtToVtt(input: string): string {
+  const normalized = input.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+  const withVttTimestamps = normalized.replace(
+    /(\d{2}:\d{2}:\d{2}),(\d{3})/g,
+    '$1.$2',
+  );
+  return `WEBVTT\n\n${withVttTimestamps}`;
+}
 
 const SettingItem: React.FC<{ icon: React.ReactNode, label: string, value: string, onClick?: () => void }> = ({ icon, label, value, onClick }) => (
   <button 

@@ -101,12 +101,12 @@ export function Docs({ onBack }: DocsProps) {
           <h2 className="text-3xl font-bold tracking-tight">Core Features</h2>
           <ul className="grid grid-cols-1 gap-4">
             {[
-              { t: 'Multi-Format Support', d: 'Native, comprehensive support for HLS (.m3u8), DASH (.mpd), MPEG-TS (.ts), FLV (.flv), MP4, WebM, and P2P WebTorrent (.torrent / Magnet).' },
-              { t: 'Adaptive Bitrate', d: 'Automatic quality switching based on live network conditions via HLS.js and DASH.js.' },
-              { t: 'Custom controls', d: 'Fully built with React components and Tailwind CSS for easy modification.' },
-              { t: 'OLED/Dark Mode', d: 'Specialized "Brilliant Mode" for deep contrast on professional displays.' },
-              { t: 'Gesture Support', d: 'Double-tap to seek, long-press for lock, and swipe for volume/brightness.' },
-              { t: 'Picture-in-Picture', d: 'System-level PiP support for multitasking.' }
+              { t: 'Multi-Format Support', d: 'Native, comprehensive support for HLS (.m3u8), DASH (.mpd), MPEG-TS (.ts), FLV (.flv), MP4, MKV, WebM, IPTV (.m3u) and P2P WebTorrent (.torrent / Magnet).' },
+              { t: 'Adaptive Bitrate', d: 'Automatic quality switching based on live network conditions via HLS.js and DASH.js, with manual quality override.' },
+              { t: 'Resume Watching', d: 'Playback position is saved per stream in localStorage, with a "start over" prompt and progress bars in your library.' },
+              { t: 'Subtitles & Audio', d: 'Embedded HLS subtitle tracks, plus loading external .vtt or .srt files by URL. Multi-language audio switching included.' },
+              { t: 'Keyboard Shortcuts', d: 'Space/K play, J/L seek, arrows for volume and seeking, F fullscreen, C captions, P picture-in-picture, 0-9 to jump.' },
+              { t: 'Picture-in-Picture', d: 'System-level PiP support for multitasking, plus fullscreen with landscape lock on mobile.' }
             ].map((f, i) => (
               <li key={i} className="flex gap-4 p-4 rounded-2xl bg-white/5 border border-white/5">
                 <div className="w-2 h-2 mt-2 rounded-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)] flex-shrink-0" />
@@ -495,25 +495,24 @@ player.destroy();`}
       content: (
         <div className="space-y-6">
           <h2 className="text-3xl font-bold tracking-tight">Subtitles & Captions</h2>
-          <p className="text-white/60">Native WebVTT support and embedded HLS captions.</p>
+          <p className="text-white/60">
+            Embedded HLS subtitle tracks are detected automatically and can be switched from
+            <span className="text-white"> Settings → Audio &amp; subtitles</span> or with the <code className="text-blue-400">C</code> key.
+          </p>
+          <p className="text-white/60">
+            You can also load an external <code className="text-blue-400">.vtt</code> or <code className="text-blue-400">.srt</code> file by URL.
+            SRT files are converted to WebVTT in the browser, so no server-side processing is needed:
+          </p>
           <CodeBlock 
-            code={`<Player 
-  url="video.m3u8"
-  tracks={[
-    {
-      label: 'English',
-      src: '/subs/en.vtt',
-      lang: 'en',
-      default: true
-    },
-    {
-      label: 'Hindi',
-      src: '/subs/hi.vtt',
-      lang: 'hi'
-    }
-  ]}
-/>`}
+            language="text"
+            code={`Settings → Audio & subtitles → Subtitle URL
+
+https://example.com/subtitles/movie.en.srt
+https://example.com/subtitles/movie.hi.vtt`}
           />
+          <p className="text-xs text-white/40">
+            The subtitle host must allow cross-origin requests (CORS), otherwise the browser will block the download.
+          </p>
         </div>
       )
     },
@@ -528,7 +527,7 @@ player.destroy();`}
           <CodeBlock 
             language="html"
             code={`<iframe 
-  src="https://elite-player.io/embed?v=URL&t=TITLE" 
+  src="https://elite-player.pages.dev/?url=URL&title=TITLE" 
   width="100%" 
   height="450px" 
   frameborder="0" 
@@ -555,20 +554,12 @@ player.destroy();`}
               </thead>
               <tbody>
                 <tr className="border-b border-white/5 text-white/40">
-                  <td className="p-4 font-mono text-blue-400">v</td>
-                  <td className="p-4">The video URL (required)</td>
+                  <td className="p-4 font-mono text-blue-400">url</td>
+                  <td className="p-4">The video or playlist URL (required)</td>
                 </tr>
                 <tr className="border-b border-white/5 text-white/40">
-                  <td className="p-4 font-mono text-blue-400">t</td>
-                  <td className="p-4">Stream title</td>
-                </tr>
-                <tr className="border-b border-white/5 text-white/40">
-                  <td className="p-4 font-mono text-blue-400">autoplay</td>
-                  <td className="p-4">1 to enable, 0 to disable</td>
-                </tr>
-                <tr className="border-b border-white/5 text-white/40">
-                  <td className="p-4 font-mono text-blue-400">theme</td>
-                  <td className="p-4">UI theme name (light, dark, glass)</td>
+                  <td className="p-4 font-mono text-blue-400">title</td>
+                  <td className="p-4">Optional display title for the stream</td>
                 </tr>
               </tbody>
             </table>
@@ -795,14 +786,23 @@ playerRef.current?.toggleFullscreen();`}
       content: (
         <div className="space-y-6">
           <h2 className="text-3xl font-bold tracking-tight">Deployment</h2>
-          <p className="text-white/60">Deploy Elite Player to any static hosting provider like Vercel, Netlify, or AWS CloudFront.</p>
+          <p className="text-white/60">
+            The repository ships with a GitHub Pages workflow. Every push to <code className="text-blue-400">main</code> runs
+            <code className="text-blue-400"> npm ci &amp;&amp; npm run build</code> and publishes the <code className="text-blue-400">dist</code> folder.
+          </p>
           <CodeBlock 
             language="bash"
-            code={`npm run build
+            code={`npm run build            # app + SDK + server bundle
+npx vite preview         # verify the production build locally
 
-# Fast deployment with Vercel
-vercel deploy --prod`}
+# Any static host works too (Cloudflare Pages, Netlify, Vercel)
+# Build command: npm run build
+# Output dir:    dist`}
           />
+          <p className="text-xs text-white/40">
+            Vite is configured with a relative base, so the same build works at a domain root and under a
+            <code className="text-blue-400"> /Elite-Player/</code> project path.
+          </p>
         </div>
       )
     },
@@ -849,7 +849,7 @@ vercel deploy --prod`}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="flex flex-col h-full bg-[#050505] overflow-hidden"
+      className="flex flex-col h-[calc(100vh-4rem)] bg-[#050505] overflow-hidden"
     >
       {/* Mobile Header */}
       <div className="md:hidden flex items-center justify-between p-4 border-b border-white/5 bg-black/50 backdrop-blur-xl z-[100]">

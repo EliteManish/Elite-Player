@@ -1,5 +1,6 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
+import '../index.css';
 import { Player, PlayerAPI } from '../components/Player';
 
 export interface ElitePlayerOptions {
